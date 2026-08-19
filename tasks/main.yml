@@ -1,0 +1,63 @@
+---
+# Fetches the credential list from Vault (once per play, shared across
+# every host being processed), then tries each set against
+# inventory_hostname over SSH until one authenticates, then sets
+# ansible_user, ansible_password and ansible_network_os on this host
+# based on the platform detected from "show version" output.
+#
+# Requires: gather_facts: no on the play (these are network devices,
+# not Python-capable hosts) and vault_addr/vault_role_id/vault_secret_id/
+# vault_mount/vault_path defined (see group_vars/all.yml).
+
+- name: Read credential list from Vault (KV v2)
+  community.hashi_vault.vault_kv2_get:
+    url: "{{ vault_addr }}"
+    engine_mount_point: "{{ vault_mount }}"
+    path: "{{ vault_path }}"
+    auth_method: approle
+    role_id: "{{ vault_role_id }}"
+    secret_id: "{{ vault_secret_id }}"
+  delegate_to: localhost
+  run_once: true
+  when: network_creds is not defined
+  register: cisco_creds_vault_secret
+  no_log: true
+
+- name: Share the credential list with every host in this play
+  ansible.builtin.set_fact:
+    network_creds: "{{ cisco_creds_vault_secret.secret.creds }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ ansible_play_hosts_all }}"
+  run_once: true
+  when: network_creds is not defined
+  no_log: true
+
+- name: Ensure a credential list is available
+  ansible.builtin.assert:
+    that:
+      - network_creds is defined
+      - network_creds | length > 0
+    fail_msg: >-
+      network_creds could not be populated for {{ inventory_hostname }} from
+      Vault. Check VAULT_ADDR, VAULT_ROLE_ID, VAULT_SECRET_ID, VAULT_MOUNT
+      and VAULT_PATH are exported and correct.
+
+- name: Reset per-host discovery state
+  ansible.builtin.set_fact:
+    cisco_creds_found: false
+
+- name: Try each credential set until one authenticates
+  ansible.builtin.include_tasks: try_credential.yml
+  loop: "{{ network_creds }}"
+  loop_control:
+    loop_var: cisco_cred
+    label: "credential attempt"
+  when: not cisco_creds_found
+
+- name: Fail if none of the credential sets worked
+  ansible.builtin.fail:
+    msg: >-
+      None of the {{ network_creds | length }} credential sets from Vault
+      authenticated to {{ inventory_hostname }}.
+  when: not cisco_creds_found

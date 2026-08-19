@@ -1,0 +1,22 @@
+---
+# Extra ssh args used only for the raw credential-probing connection.
+# Many older Cisco IOS SSH servers only offer legacy KEX/host-key/cipher
+# algorithms that modern OpenSSH clients disable by default, so they must
+# be explicitly re-enabled or the connection fails before credentials are
+# even checked (surfaces as UNREACHABLE, not an auth failure).
+cisco_creds_ssh_common_args: >-
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1,diffie-hellman-group-exchange-sha1
+  -o HostKeyAlgorithms=+ssh-rsa
+  -o PubkeyAcceptedAlgorithms=+ssh-rsa
+  -o Ciphers=+aes128-cbc,aes192-cbc,aes256-cbc,3des-cbc
+
+# Maps the platform detected from "show version" output to the
+# ansible_network_os value that should be set for it. iosxe maps to
+# "ios" to match this repo's existing group_vars convention
+# (group_vars/platforms_iosxe.yml).
+cisco_creds_network_os_map:
+  ios: ios
+  iosxe: ios
+  nxos: nxos
